@@ -343,6 +343,42 @@ class MedicineScannerModel:
                 "category": "Antibiotic",
                 "uses": "Severe bacterial infections",
                 "common_names": ["azithral", "azithromycin", "azee"]
+            },
+            "af_400": {
+                "name": "AF 400 Tablet",
+                "category": "Antifungal",
+                "uses": "Fungal infections (fluconazole)",
+                "common_names": ["af_400_tablet", "af_200", "af_300", "af_50", "fluconazole"]
+            },
+            "aceclo": {
+                "name": "Aceclo Tablet",
+                "category": "Pain Killer (NSAID)",
+                "uses": "Joint pain, inflammation, swelling",
+                "common_names": ["aceclo_sr_tablet", "aceclo-mr_tablet", "aceclofenac"]
+            },
+            "acenomac": {
+                "name": "Acenomac",
+                "category": "Anticoagulant",
+                "uses": "Prevent blood clots (Acenocoumarol)",
+                "common_names": ["acenomac_2_tablet", "acenomac_4mg_tablet"]
+            },
+            "atm_500": {
+                "name": "ATM 500 Tablet",
+                "category": "Antibiotic (Azithromycin)",
+                "uses": "Bacterial infections, typhoid, respiratory infections",
+                "common_names": ["atm_500_tablet", "azithromycin"]
+            },
+            "acentio": {
+                "name": "Acentio",
+                "category": "Gastrointestinal",
+                "uses": "Stomach issues, acid reflux",
+                "common_names": ["acentio_p_tablet", "acentio_mr_tablet"]
+            },
+            "acegaba": {
+                "name": "Acegaba",
+                "category": "Neuropathic Pain",
+                "uses": "Nerve pain, shingles, seizures",
+                "common_names": ["acegaba_100_capsule", "acegaba_300_capsule", "gabapentin"]
             }
         }
     
@@ -510,27 +546,59 @@ class MedicineScannerModel:
 
             # CROSS-CATEGORY VALIDATION: Check if it's likely NOT a medicine
             text_len = len(extracted_text.strip())
-            has_med_keywords = any(kw in extracted_text.lower() for kw in ['mg', 'tab', 'cap', 'lozenge', 'dose', 'ml', 'tablet', 'use', 'keep', 'manufacture', 'composition'])
+            # Expanded keyword list
+            med_keywords = ['mg', 'tab', 'cap', 'lozenge', 'dose', 'ml', 'tablet', 'use', 'keep', 'manufacture', 'composition', 'exp', 'date', 'batch', 'pharm', 'ltd', 'pvt', 'store', 'suspension', 'drops', 'syrup', 'injection', 'iv', 'intravenous', 'im', 'intramuscular', 'ip', 'usp', 'bp', 'w/v', 'w/w', 'capsule', 'cream', 'gel', 'ointment', 'spray', 'inhaler']
+            has_med_keywords = any(kw in extracted_text.lower() for kw in med_keywords)
             
             is_suspicious = False
-            # Check for "Nothing Detected" or "Empty Image"
-            if text_len == 0 and (not ml_result or ml_result['confidence'] < 0.3):
+            
+            # 1. Blank/Empty Check
+            if text_len < 3 and (not ml_result or ml_result['confidence'] < 0.4):
+                 medicine_name = "Not a Medicine"
+                 ocr_error = "Please scan a valid medicine package. Image is too unclear or blank."
+                 is_suspicious = True
+                 method = "image_quality_check"
+                 confidence = 0.0
+            
+            # 2. Random Object Check (Text exists but no medical keywords and low ML confidence)
+            elif text_len > 5 and not has_med_keywords and (not ml_result or ml_result['confidence'] < 0.45):
+                 # If we have text but it's nothing like "tablet", "mg", etc., and ML is unsure
+                 medicine_name = "Not a Medicine"
+                 ocr_error = "Please scan the correct image. This does not appear to be a medicine package."
+                 is_suspicious = True
+                 method = "category_validation"
+                 confidence = 0.0
+            
+            # Check for "Nothing Detected" or "Empty Image" (Legacy check)
+            elif text_len == 0 and (not ml_result or ml_result['confidence'] < 0.3):
                 medicine_name = "No Image Detected"
                 ocr_error = "Could not detect any medicine or text. Please place the medicine box/strip correctly in the center and ensure good lighting."
                 method = "image_quality_check"
                 confidence = 0.0
+                is_suspicious = True
+
             # If we didn't find any match and text is very sparse, it's suspicious
             elif medicine_name in ["Unknown", "Unknown Medicine", "Unidentified Medicine"] and text_len < 8:
                 is_suspicious = True
+                
             # If we found a match but text is extremely sparse and no keywords, be careful
             elif confidence < 0.35 and not has_med_keywords and text_len < 5:
                 is_suspicious = True
 
-            if is_suspicious and method not in ["ml_visual_only", "image_quality_check"]:
+            if is_suspicious and method not in ["ml_visual_only", "image_quality_check", "category_validation"]:
                 medicine_name = "Incorrect Image Category"
                 ocr_error = "Caution: This image does not appear to be a medicine package. Please scan a clear medicine label, box, or strip."
                 method = "category_validation"
                 confidence = max(0.1, confidence * 0.5) 
+
+            # Force clear details if it's not a valid medicine
+            final_category = medicine_details.get('category', 'Unknown')
+            final_uses = medicine_details.get('uses', 'Unknown')
+            
+            non_medicine_labels = ["Not a Medicine", "No Image Detected", "Incorrect Image Category", "Unknown", "Unknown Medicine"]
+            if medicine_name in non_medicine_labels:
+                 final_category = "N/A"
+                 final_uses = "N/A"
 
             print(f"Final Selection: {medicine_name} ({method}) confidence: {confidence:.2f}, dose: {extracted_dose}")
 
@@ -538,8 +606,8 @@ class MedicineScannerModel:
                 "medicine_name": medicine_name,
                 "confidence": confidence,
                 "dosage": extracted_dose,
-                "category": medicine_details.get('category', 'Unknown'),
-                "uses": medicine_details.get('uses', 'Unknown'),
+                "category": final_category,
+                "uses": final_uses,
                 "extracted_text": extracted_text,
                 "method": method,
                 "error": ocr_error
@@ -602,55 +670,47 @@ class MedicineScannerModel:
             except Exception as e:
                 print(f"Deskewing error: {e}")
 
-            # Contrast Enhancement (CLAHE)
+            # Resize logic: Cap maximum dimension to avoid massive processing time
+            h, w = gray.shape[:2]
+            max_dim = 1024
+            scale = 1.0
+            if max(h, w) > max_dim:
+                scale = max_dim / max(h, w)
+                gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+            # Contrast Enhancement (CLAHE) - Fast and effective
             clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
             gray = clahe.apply(gray)
             
-            # Scale up for better OCR
-            gray = cv2.resize(gray, None, fx=2.5, fy=2.5, interpolation=cv2.INTER_CUBIC)
+            # Simple Denoising (Gaussian) instead of Bilateral (which is very slow)
+            gray = cv2.GaussianBlur(gray, (5, 5), 0)
             
-            # Noise reduction
-            gray = cv2.bilateralFilter(gray, 9, 75, 75)
-            
-            # Multi-thresholding approach
-            # 1. Adaptive Gaussian Threshold
+            # Thresholding
             thresh_gauss = cv2.adaptiveThreshold(
                 gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
                 cv2.THRESH_BINARY, 11, 2
             )
             
-            # 2. Otsu's threshold
-            _, thresh_otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            # Single optimized OCR pass first
+            # We use the thresholded image as it's usually best for text
+            pil_img = Image.fromarray(thresh_gauss)
             
-            # 3. Morphological operations to clean up
-            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
-            thresh_gauss = cv2.morphologyEx(thresh_gauss, cv2.MORPH_CLOSE, kernel)
+            # Fast pass
+            try:
+                full_text = pytesseract.image_to_string(pil_img, lang='eng', config='--oem 3 --psm 6')
+            except Exception:
+                 full_text = ""
+                 
+            # If fast pass failed to get substantial text, try robust pass
+            if len(full_text.strip()) < 10:
+                 try:
+                     # Try the raw gray image with different PSM
+                     pil_gray = Image.fromarray(gray)
+                     full_text = pytesseract.image_to_string(pil_gray, lang='eng', config='--oem 3 --psm 3')
+                 except Exception:
+                     pass
             
-            # Sharpening
-            sharpen_kernel = np.array([[-1,-1,-1], [-1,9,-1], [-1,-1,-1]])
-            gray_sharpened = cv2.filter2D(gray, -1, sharpen_kernel)
-
-            # Try multiple OCR configs on different thresholded images
-            extracted_set = set()
-            configs = [
-                '--oem 3 --psm 6',  # Single block
-                '--oem 3 --psm 4',  # Column aware
-            ]
-            
-            # Reduce redundant passes, focus on quality
-            for threshold_img in [thresh_gauss, gray_sharpened]:
-                pil_img = Image.fromarray(threshold_img)
-                for config in configs:
-                    try:
-                        text = pytesseract.image_to_string(pil_img, lang='eng', config=config)
-                        lines = [l.strip() for l in text.split('\n') if len(l.strip()) > 3]
-                        for line in lines:
-                            extracted_set.add(line)
-                    except Exception as e:
-                        print(f"Sub-pass OCR error: {e}")
-            
-            # Combine and clean all extracted text
-            full_text = " ".join(list(extracted_set))
+            # Combine and clean logic removed (no longer combining 4 passes)
             
             # Normalize common OCR errors
             full_text = full_text.replace('|', 'I').replace('0', 'O').replace('1', 'I')
@@ -851,5 +911,20 @@ class MedicineScannerModel:
                     "category": med_data.get('category', 'Unknown'),
                     "uses": med_data.get('uses', 'Unknown')
                 }
+            
+            # Substring match for many-at-once trained classes
+            if medicine_lower.startswith('af_') or 'aceclo' in medicine_lower or 'acenac' in medicine_lower:
+                 if med_id.lower() in medicine_lower:
+                    return {
+                        "category": med_data.get('category', 'Unknown'),
+                        "uses": med_data.get('uses', 'Unknown')
+                    }
+        
+        # Heuristic for medicines that follow naming conventions but aren't in DB
+        if '_tablet' in medicine_lower or '_capsule' in medicine_lower:
+             return {
+                 "category": "General Medication",
+                 "uses": "Specific details for this brand not in database. Please consult your doctor."
+             }
         
         return {"category": "Unknown", "uses": "Unknown"}

@@ -1,0 +1,15 @@
+{
+  "test_user_001": {
+    "user_id": "test_user_001",
+    "email": "nandyalrasai@gmail.com",
+    "full_name": "Test User",
+    "age": null,
+    "gender": null,
+    "height": null,
+    "weight": null,
+    "health_goals": [],
+    "dietary_preferences": [],
+    "created_at": null,
+    "updated_at": null
+  }
+}

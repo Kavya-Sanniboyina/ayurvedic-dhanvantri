@@ -512,7 +512,7 @@ const MedicineScanner = () => {
                   <motion.div
                     initial={{ opacity: 0, scale: 0.95 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className={`p-6 rounded-3xl border-2 flex flex-col gap-4 ${scanResult.response.medicine_name === "Incorrect Image Category"
+                    className={`p-6 rounded-3xl border-2 flex flex-col gap-4 ${["Incorrect Image Category", "Not a Medicine", "No Image Detected"].includes(scanResult.response.medicine_name || "")
                       ? "bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400"
                       : "bg-destructive/10 border-destructive/20 text-destructive"
                       }`}
@@ -520,11 +520,11 @@ const MedicineScanner = () => {
                     <div className="flex items-center gap-3">
                       <AlertTriangle className="shrink-0" size={24} />
                       <h4 className="font-display text-lg font-bold">
-                        {scanResult.response.medicine_name === "Incorrect Image Category" ? "Scanning Hint" : "Analysis Warning"}
+                        {["Incorrect Image Category", "Not a Medicine", "No Image Detected"].includes(scanResult.response.medicine_name || "") ? "Scanning Hint" : "Analysis Warning"}
                       </h4>
                     </div>
                     <p className="text-sm font-medium leading-relaxed">{scanResult.response.error}</p>
-                    {scanResult.response.medicine_name === "Incorrect Image Category" && (
+                    {["Incorrect Image Category", "Not a Medicine", "No Image Detected"].includes(scanResult.response.medicine_name || "") && (
                       <div className="flex gap-2 mt-2">
                         <button
                           onClick={() => navigate('/diagnosis')}
@@ -572,40 +572,42 @@ const MedicineScanner = () => {
                   </div>
                 </div>
 
-                {/* Alternatives List */}
-                <div className="glass-card p-8 rounded-3xl">
-                  <h3 className="font-display text-2xl text-foreground mb-6 flex items-center gap-3">
-                    <Leaf className="w-6 h-6 text-herbal" />
-                    Natural Ayurvedic Alternatives
-                  </h3>
-                  <div className="space-y-4">
-                    {scanResult.response.ayurvedic_remedies && scanResult.response.ayurvedic_remedies.length > 0 ? (
-                      scanResult.response.ayurvedic_remedies.map((alt, idx) => (
-                        <div key={idx} className="p-6 bg-secondary/20 rounded-2xl border border-border/40 hover:border-primary/30 transition-colors">
-                          <div className="flex items-center justify-between mb-3">
-                            <h4 className="font-display text-xl text-primary">{alt.name}</h4>
-                            <span className="text-[10px] px-2 py-1 bg-primary/10 text-primary rounded-full uppercase font-bold">Ayurvedic</span>
-                          </div>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm mb-4">
-                            <div>
-                              <span className="text-muted-foreground font-medium">Benefits:</span>
-                              <p className="text-foreground">{alt.benefits}</p>
+                {/* Alternatives List - Only show if valid medicine */}
+                {!["Incorrect Image Category", "Not a Medicine", "No Image Detected"].includes(scanResult.response.medicine_name || "") && (
+                  <div className="glass-card p-8 rounded-3xl">
+                    <h3 className="font-display text-2xl text-foreground mb-6 flex items-center gap-3">
+                      <Leaf className="w-6 h-6 text-herbal" />
+                      Natural Ayurvedic Alternatives
+                    </h3>
+                    <div className="space-y-4">
+                      {scanResult.response.ayurvedic_remedies && scanResult.response.ayurvedic_remedies.length > 0 ? (
+                        scanResult.response.ayurvedic_remedies.map((alt, idx) => (
+                          <div key={idx} className="p-6 bg-secondary/20 rounded-2xl border border-border/40 hover:border-primary/30 transition-colors">
+                            <div className="flex items-center justify-between mb-3">
+                              <h4 className="font-display text-xl text-primary">{alt.name}</h4>
+                              <span className="text-[10px] px-2 py-1 bg-primary/10 text-primary rounded-full uppercase font-bold">Ayurvedic</span>
                             </div>
-                            <div>
-                              <span className="text-muted-foreground font-medium">Usage:</span>
-                              <p className="text-foreground">{alt.usage}</p>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm mb-4">
+                              <div>
+                                <span className="text-muted-foreground font-medium">Benefits:</span>
+                                <p className="text-foreground">{alt.benefits}</p>
+                              </div>
+                              <div>
+                                <span className="text-muted-foreground font-medium">Usage:</span>
+                                <p className="text-foreground">{alt.usage}</p>
+                              </div>
+                            </div>
+                            <div className="p-3 bg-background/40 rounded-lg text-xs border border-border/30">
+                              <p><span className="font-bold text-primary italic">Expert Tip:</span> {alt.expert_advice || alt.preparation}</p>
                             </div>
                           </div>
-                          <div className="p-3 bg-background/40 rounded-lg text-xs border border-border/30">
-                            <p><span className="font-bold text-primary italic">Expert Tip:</span> {alt.expert_advice || alt.preparation}</p>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="text-muted-foreground italic">No specific Ayurvedic alternatives found for this medicine.</p>
-                    )}
+                        ))
+                      ) : (
+                        <p className="text-muted-foreground italic">No specific Ayurvedic alternatives found for this medicine.</p>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Training Feedback Section */}
                 <TrainingFeedback

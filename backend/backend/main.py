@@ -3,7 +3,7 @@ FastAPI Backend Server for Aura Vitality Guide
 Handles ML-based medicine scanning and visual diagnosis
 """
 
-from fastapi import FastAPI, File, UploadFile, HTTPException, Query
+from fastapi import FastAPI, File, UploadFile, HTTPException, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import uvicorn
@@ -17,7 +17,15 @@ import json
 from dotenv import load_dotenv
 
 # Load environment variables
+# Load environment variables
+from pathlib import Path
 load_dotenv()
+
+# Also load from root .env (overriding local placeholders if needed)
+root_env_path = Path(__file__).resolve().parent.parent.parent / ".env"
+if root_env_path.exists():
+    print(f"Loading root .env from: {root_env_path}")
+    load_dotenv(dotenv_path=root_env_path, override=True)
 
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -288,20 +296,28 @@ async def analyze_visual_diagnosis(
         
         # Get ayurvedic remedies for detected conditions
         if result.get('conditions'):
-            remedies = []
-            for condition in result['conditions']:
-                condition_remedies = remedy_service.get_condition_remedies(
-                    condition['name'],
+            # Check if all conditions are "healthy" (severity == "none")
+            is_healthy = all(c.get('severity') == "none" for c in result['conditions'])
+            
+            if not is_healthy:
+                remedies = []
+                for condition in result['conditions']:
+                    condition_remedies = remedy_service.get_condition_remedies(
+                        condition['name'],
+                        diagnosis_type
+                    )
+                    remedies.extend(condition_remedies)
+                
+                result['ayurvedic_remedies'] = remedies
+                result['recommendations'] = remedy_service.get_recommendations(
+                    result['conditions'],
                     diagnosis_type
                 )
-                remedies.extend(condition_remedies)
-            
-            result['ayurvedic_remedies'] = remedies
-            result['recommendations'] = remedy_service.get_recommendations(
-                result['conditions'],
-                diagnosis_type
-            )
-            print(f"Found {len(remedies)} ayurvedic remedies")
+                print(f"Found {len(remedies)} ayurvedic remedies")
+            else:
+                result['ayurvedic_remedies'] = []
+                result['recommendations'] = []
+                print("Healthy state detected – suppressing remedies.")
         
         # Save image for potential training (with a unique ID)
         import uuid
@@ -373,19 +389,25 @@ async def analyze_visual_diagnosis_base64(
         
         # Get ayurvedic remedies
         if result.get('conditions'):
-            remedies = []
-            for condition in result['conditions']:
-                condition_remedies = remedy_service.get_condition_remedies(
-                    condition['name'],
+            is_healthy = all(c.get('severity') == "none" for c in result['conditions'])
+            
+            if not is_healthy:
+                remedies = []
+                for condition in result['conditions']:
+                    condition_remedies = remedy_service.get_condition_remedies(
+                        condition['name'],
+                        diagnosis_type
+                    )
+                    remedies.extend(condition_remedies)
+                
+                result['ayurvedic_remedies'] = remedies
+                result['recommendations'] = remedy_service.get_recommendations(
+                    result['conditions'],
                     diagnosis_type
                 )
-                remedies.extend(condition_remedies)
-            
-            result['ayurvedic_remedies'] = remedies
-            result['recommendations'] = remedy_service.get_recommendations(
-                result['conditions'],
-                diagnosis_type
-            )
+            else:
+                result['ayurvedic_remedies'] = []
+                result['recommendations'] = []
         
         # Save image for potential training (with a unique ID)
         import uuid
@@ -478,6 +500,68 @@ async def send_wellness_report(request: WellnessReportRequest):
         )
 
 
+@app.post("/api/v1/notifications/trigger-daily-updates")
+async def trigger_daily_updates_batched(admin_key: str = Query(..., description="Simple admin key for protection")):
+    """
+    Trigger sending daily wellness reports to ALL registered users.
+    This is designed to be called by a cron job or scheduled task.
+    """
+    # Simple security check (in production, use proper auth)
+    if admin_key != "dhanvantari_admin_secret":
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
+    users = db.get_all_users()
+    results = {"total": len(users), "sent": 0, "failed": 0, "errors": []}
+    
+    today = date_type.today()
+    
+    for user in users:
+        try:
+            # 1. Gather Daily Stats
+            water_logs = db.get_water_intake(user.user_id, today)
+            water_count = sum(w.glasses for w in water_logs)
+            
+            sleep_logs = db.get_sleep_logs(user.user_id, end_date=today)
+            # Get sleep record for 'last night' (which might be logged today)
+            sleep_hours = 0
+            if sleep_logs:
+                sleep_hours = sleep_logs[-1].hours
+                
+            exercise_logs = db.get_exercise_entries(user.user_id, start_date=today, end_date=today)
+            has_exercise = len(exercise_logs) > 0
+            
+            diet_logs = db.get_diet_entries(user.user_id, start_date=today, end_date=today)
+            diet_followed = len(diet_logs) >= 3 # Simple logic: 3 meals logged
+            
+            # Simple streak calculation (mock logic for now as true streaks need complex query)
+            streak_data = {
+                "exercise": 5 if has_exercise else 0,
+                "meditation": 3,
+                "diet": 2 if diet_followed else 0
+            }
+            
+            daily_log = {
+                "date": today.isoformat(),
+                "water": water_count,
+                "sleep": sleep_hours,
+                "exercise": has_exercise,
+                "meditation": True, # Mock for now
+                "dietFollowed": diet_followed
+            }
+            
+            # 2. Send Email
+            if email_service.send_wellness_report(user.email, streak_data, daily_log):
+                results["sent"] += 1
+            else:
+                results["failed"] += 1
+                
+        except Exception as e:
+            results["failed"] += 1
+            results["errors"].append(f"User {user.email}: {str(e)}")
+            
+    return results
+
+
 @app.post("/api/v1/medicine/feedback")
 async def medicine_feedback(feedback: dict):
     """
@@ -549,11 +633,491 @@ async def diagnosis_feedback(feedback: dict):
     return {"status": "success", "message": f"Image added to {diagnosis_type} training dataset under {clean_condition}"}
 
 
+# ==================== USER TRACKING ENDPOINTS ====================
+
+from database import (
+    db, UserProfile, DietPlan, DietEntry, ExercisePlan, ExerciseEntry,
+    WaterIntake, SleepLog, HealthMetrics
+)
+from datetime import date as date_type
+
+class UserRegistrationRequest(BaseModel):
+    email: str
+    full_name: str
+    user_id: str
+
+class LoginNotificationRequest(BaseModel):
+    email: str
+    name: str = "User"
+
+@app.post("/api/v1/notifications/login")
+async def notify_login(request: LoginNotificationRequest, background_tasks: BackgroundTasks):
+    """
+    Trigger login notification email
+    """
+    background_tasks.add_task(
+        email_service.send_login_notification,
+        to_email=request.email,
+        user_name=request.name
+    )
+    return {"status": "success"}
+
+@app.post("/api/v1/users/register")
+async def register_user(request: UserRegistrationRequest, background_tasks: BackgroundTasks):
+    """
+    Register a new user and send welcome email
+    """
+    try:
+        # Create user profile
+        user = UserProfile(
+            user_id=request.user_id,
+            email=request.email,
+            full_name=request.full_name
+        )
+        db.add_user(user)
+        
+        # Send welcome email asynchronously
+        background_tasks.add_task(
+            email_service.send_welcome_email,
+            to_email=request.email,
+            user_name=request.full_name or "Friend"
+        )
+        
+        return {
+            "status": "success",
+            "message": "User registered successfully (Welcome email queued)",
+            "user": {
+                "user_id": user.user_id,
+                "email": user.email,
+                "full_name": user.full_name
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error registering user: {str(e)}")
+
+
+@app.get("/api/v1/users/{user_id}/profile")
+async def get_user_profile(user_id: str):
+    """Get user profile"""
+    user = db.get_user(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+
+@app.put("/api/v1/users/{user_id}/profile")
+async def update_user_profile(user_id: str, profile: UserProfile):
+    """Update user profile"""
+    profile.user_id = user_id
+    updated_user = db.add_user(profile)  # This will overwrite existing
+    return {"status": "success", "user": updated_user}
+
+
+# ==================== DIET TRACKING ====================
+
+@app.post("/api/v1/users/{user_id}/diet/plans")
+async def create_diet_plan(user_id: str, plan: DietPlan):
+    """Create a new diet plan"""
+    plan.user_id = user_id
+    created_plan = db.add_diet_plan(plan)
+    return {"status": "success", "plan": created_plan}
+
+
+@app.get("/api/v1/users/{user_id}/diet/plans")
+async def get_diet_plans(user_id: str):
+    """Get all diet plans for a user"""
+    plans = db.get_diet_plans(user_id)
+    return {"status": "success", "plans": plans}
+
+
+@app.post("/api/v1/users/{user_id}/diet/entries")
+async def create_diet_entry(user_id: str, entry: DietEntry, background_tasks: BackgroundTasks):
+    """Log a diet entry"""
+    entry.user_id = user_id
+    created_entry = db.add_diet_entry(entry)
+    
+    # Send encouragement email
+    user = db.get_user(user_id)
+    if user:
+        background_tasks.add_task(
+            email_service.send_health_reminder,
+            to_email=user.email,
+            user_name=user.full_name,
+            reminder_type="diet",
+            message="Great job logging your meal! Consistency is the key to healthy eating habits. 🌱"
+        )
+    
+    return {"status": "success", "entry": created_entry}
+
+
+@app.get("/api/v1/users/{user_id}/diet/entries")
+async def get_diet_entries(
+    user_id: str,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
+    """Get diet entries for a user"""
+    start = date_type.fromisoformat(start_date) if start_date else None
+    end = date_type.fromisoformat(end_date) if end_date else None
+    entries = db.get_diet_entries(user_id, start, end)
+    return {"status": "success", "entries": entries}
+
+
+# ==================== EXERCISE TRACKING ====================
+
+@app.post("/api/v1/users/{user_id}/exercise/plans")
+async def create_exercise_plan(user_id: str, plan: ExercisePlan):
+    """Create a new exercise plan"""
+    plan.user_id = user_id
+    created_plan = db.add_exercise_plan(plan)
+    return {"status": "success", "plan": created_plan}
+
+
+@app.get("/api/v1/users/{user_id}/exercise/plans")
+async def get_exercise_plans(user_id: str):
+    """Get all exercise plans for a user"""
+    plans = db.get_exercise_plans(user_id)
+    return {"status": "success", "plans": plans}
+
+
+@app.post("/api/v1/users/{user_id}/exercise/entries")
+async def create_exercise_entry(user_id: str, entry: ExerciseEntry):
+    """Log an exercise entry"""
+    entry.user_id = user_id
+    created_entry = db.add_exercise_entry(entry)
+    return {"status": "success", "entry": created_entry}
+
+
+@app.get("/api/v1/users/{user_id}/exercise/entries")
+async def get_exercise_entries(
+    user_id: str,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
+    """Get exercise entries for a user"""
+    start = date_type.fromisoformat(start_date) if start_date else None
+    end = date_type.fromisoformat(end_date) if end_date else None
+    entries = db.get_exercise_entries(user_id, start, end)
+    return {"status": "success", "entries": entries}
+
+
+# ==================== WATER INTAKE TRACKING ====================
+
+@app.post("/api/v1/users/{user_id}/water")
+async def log_water_intake(user_id: str, intake: WaterIntake):
+    """Log water intake"""
+    intake.user_id = user_id
+    created_intake = db.add_water_intake(intake)
+    return {"status": "success", "intake": created_intake}
+
+
+@app.get("/api/v1/users/{user_id}/water")
+async def get_water_intake(user_id: str, date: Optional[str] = None):
+    """Get water intake for a user"""
+    date_obj = date_type.fromisoformat(date) if date else None
+    intakes = db.get_water_intake(user_id, date_obj)
+    return {"status": "success", "intakes": intakes}
+
+
+# ==================== SLEEP TRACKING ====================
+
+@app.post("/api/v1/users/{user_id}/sleep")
+async def log_sleep(user_id: str, log: SleepLog):
+    """Log sleep data"""
+    log.user_id = user_id
+    created_log = db.add_sleep_log(log)
+    return {"status": "success", "log": created_log}
+
+
+@app.get("/api/v1/users/{user_id}/sleep")
+async def get_sleep_logs(
+    user_id: str,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
+    """Get sleep logs for a user"""
+    start = date_type.fromisoformat(start_date) if start_date else None
+    end = date_type.fromisoformat(end_date) if end_date else None
+    logs = db.get_sleep_logs(user_id, start, end)
+    return {"status": "success", "logs": logs}
+
+
+# ==================== HEALTH METRICS TRACKING ====================
+
+@app.post("/api/v1/users/{user_id}/health-metrics")
+async def log_health_metrics(user_id: str, metrics: HealthMetrics):
+    """Log health metrics"""
+    metrics.user_id = user_id
+    created_metrics = db.add_health_metrics(metrics)
+    return {"status": "success", "metrics": created_metrics}
+
+
+@app.get("/api/v1/users/{user_id}/health-metrics")
+async def get_health_metrics(
+    user_id: str,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
+    """Get health metrics for a user"""
+    start = date_type.fromisoformat(start_date) if start_date else None
+    end = date_type.fromisoformat(end_date) if end_date else None
+    metrics = db.get_health_metrics(user_id, start, end)
+    return {"status": "success", "metrics": metrics}
+
+
+# ==================== DASHBOARD SUMMARY ====================
+
+@app.get("/api/v1/users/{user_id}/dashboard")
+async def get_dashboard_summary(user_id: str):
+    """Get comprehensive dashboard summary for a user"""
+    from datetime import datetime, timedelta
+    
+    today = date_type.today()
+    week_ago = today - timedelta(days=7)
+    
+    # Get recent data
+    diet_entries = db.get_diet_entries(user_id, week_ago, today)
+    exercise_entries = db.get_exercise_entries(user_id, week_ago, today)
+    water_intake = db.get_water_intake(user_id, today)
+    sleep_logs = db.get_sleep_logs(user_id, week_ago, today)
+    health_metrics = db.get_health_metrics(user_id, week_ago, today)
+    
+    # Calculate summaries
+    total_exercises = len(exercise_entries)
+    total_exercise_minutes = sum(e.duration_minutes for e in exercise_entries)
+    avg_sleep = sum(s.hours for s in sleep_logs) / len(sleep_logs) if sleep_logs else 0
+    today_water = sum(w.glasses for w in water_intake)
+    
+    return {
+        "status": "success",
+        "summary": {
+            "diet": {
+                "entries_this_week": len(diet_entries),
+                "total_calories": sum(e.calories or 0 for e in diet_entries)
+            },
+            "exercise": {
+                "sessions_this_week": total_exercises,
+                "total_minutes": total_exercise_minutes,
+                "calories_burned": sum(e.calories_burned or 0 for e in exercise_entries)
+            },
+            "water": {
+                "today_glasses": today_water,
+                "goal": 8
+            },
+            "sleep": {
+                "average_hours": round(avg_sleep, 1),
+                "logs_this_week": len(sleep_logs)
+            },
+            "health_metrics": {
+                "latest": health_metrics[-1] if health_metrics else None,
+                "count_this_week": len(health_metrics)
+            }
+        }
+    }
+
+
+# ==================== EMAIL NOTIFICATION ENDPOINTS ====================
+
+class WeeklySummaryRequest(BaseModel):
+    user_id: str
+
+class GoalAchievementRequest(BaseModel):
+    user_id: str
+    goal_name: str
+    achievement_details: str
+
+class HealthReminderRequest(BaseModel):
+    user_id: str
+    reminder_type: str  # water, exercise, sleep, diet, meditation
+    message: str
+
+class CustomUpdateRequest(BaseModel):
+    user_id: str  # or "all" to send to all users
+    subject: str
+    message: str
+    cta_text: str = None
+    cta_link: str = None
+
+@app.post("/api/v1/users/{user_id}/send-weekly-summary")
+async def send_weekly_summary_email(user_id: str):
+    """
+    Send weekly health summary email to a user
+    """
+    try:
+        # Get user profile
+        user = db.get_user_profile(user_id)
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        # Get dashboard summary
+        summary = db.get_dashboard_summary(user_id)
+        
+        # Send email
+        email_sent = email_service.send_weekly_summary(
+            to_email=user.email,
+            user_name=user.full_name,
+            summary_data=summary
+        )
+        
+        return {
+            "status": "success",
+            "email_sent": email_sent,
+            "message": "Weekly summary email sent" if email_sent else "Email not sent (check SMTP config)"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/users/send-weekly-summary-all")
+async def send_weekly_summary_to_all():
+    """
+    Send weekly summary to all registered users
+    """
+    try:
+        users = db.get_all_users()
+        sent_count = 0
+        failed_count = 0
+        
+        for user in users:
+            try:
+                summary = db.get_dashboard_summary(user.user_id)
+                email_sent = email_service.send_weekly_summary(
+                    to_email=user.email,
+                    user_name=user.full_name,
+                    summary_data=summary
+                )
+                if email_sent:
+                    sent_count += 1
+                else:
+                    failed_count += 1
+            except Exception as e:
+                print(f"Failed to send to {user.email}: {e}")
+                failed_count += 1
+        
+        return {
+            "status": "success",
+            "total_users": len(users),
+            "sent": sent_count,
+            "failed": failed_count
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/users/{user_id}/send-goal-achievement")
+async def send_goal_achievement_email(user_id: str, request: GoalAchievementRequest):
+    """
+    Send goal achievement congratulations email
+    """
+    try:
+        user = db.get_user_profile(user_id)
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        email_sent = email_service.send_goal_achievement(
+            to_email=user.email,
+            user_name=user.full_name,
+            goal_name=request.goal_name,
+            achievement_details=request.achievement_details
+        )
+        
+        return {
+            "status": "success",
+            "email_sent": email_sent,
+            "message": "Goal achievement email sent" if email_sent else "Email not sent (check SMTP config)"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/users/{user_id}/send-health-reminder")
+async def send_health_reminder_email(user_id: str, request: HealthReminderRequest):
+    """
+    Send health reminder email
+    """
+    try:
+        user = db.get_user_profile(user_id)
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        email_sent = email_service.send_health_reminder(
+            to_email=user.email,
+            user_name=user.full_name,
+            reminder_type=request.reminder_type,
+            message=request.message
+        )
+        
+        return {
+            "status": "success",
+            "email_sent": email_sent,
+            "message": "Health reminder sent" if email_sent else "Email not sent (check SMTP config)"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/users/send-custom-update")
+async def send_custom_update_email(request: CustomUpdateRequest):
+    """
+    Send custom update/announcement to user(s)
+    """
+    try:
+        if request.user_id == "all":
+            # Send to all users
+            users = db.get_all_users()
+            sent_count = 0
+            failed_count = 0
+            
+            for user in users:
+                try:
+                    email_sent = email_service.send_custom_update(
+                        to_email=user.email,
+                        user_name=user.full_name,
+                        subject=request.subject,
+                        message=request.message,
+                        cta_text=request.cta_text,
+                        cta_link=request.cta_link
+                    )
+                    if email_sent:
+                        sent_count += 1
+                    else:
+                        failed_count += 1
+                except Exception as e:
+                    print(f"Failed to send to {user.email}: {e}")
+                    failed_count += 1
+            
+            return {
+                "status": "success",
+                "total_users": len(users),
+                "sent": sent_count,
+                "failed": failed_count
+            }
+        else:
+            # Send to specific user
+            user = db.get_user_profile(request.user_id)
+            if not user:
+                raise HTTPException(status_code=404, detail="User not found")
+            
+            email_sent = email_service.send_custom_update(
+                to_email=user.email,
+                user_name=user.full_name,
+                subject=request.subject,
+                message=request.message,
+                cta_text=request.cta_text,
+                cta_link=request.cta_link
+            )
+            
+            return {
+                "status": "success",
+                "email_sent": email_sent,
+                "message": "Custom update sent" if email_sent else "Email not sent (check SMTP config)"
+            }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 if __name__ == "__main__":
     uvicorn.run(
         "main:app",
         host="0.0.0.0",
         port=8000,
-        reload=True,
+        reload=False,
         log_level="info"
     )
+

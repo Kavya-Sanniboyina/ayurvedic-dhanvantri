@@ -13,6 +13,7 @@ import WellnessPortal from "./components/WellnessPortal";
 import WomensWellness from "./components/WomensWellness";
 import HerbGarden from "./components/HerbGarden";
 import MedicineScanner from "./components/MedicineScanner";
+import HealthTracker from "./components/HealthTracker";
 import Profile from "./pages/Profile";
 import Settings from "./pages/Settings";
 import { AuthProvider } from "./context/AuthContext";
@@ -80,6 +81,7 @@ const App = () => {
               <Route element={<ProtectedRoute />}>
                 <Route element={<DashboardLayout />}>
                   <Route path="/app" element={<Index />} />
+                  <Route path="/tracker" element={<HealthTracker />} />
                   <Route path="/chat" element={<DhanvantariChat />} />
                   <Route path="/converter" element={<MedicineScanner />} />
                   <Route path="/diagnosis" element={<VisualDiagnosis />} />

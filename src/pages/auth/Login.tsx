@@ -34,6 +34,17 @@ const Login = () => {
                 const mockToken = 'mock-jwt-token-' + Date.now();
 
                 login(mockToken, mockUser);
+
+                // Trigger Login Notification
+                fetch('http://localhost:8000/api/v1/notifications/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        email: formData.email,
+                        name: 'Prakriti Seeker'
+                    })
+                }).catch(err => console.error("Login notification failed:", err));
+
                 navigate('/app');
             } else {
                 throw new Error('Please fill in all fields');

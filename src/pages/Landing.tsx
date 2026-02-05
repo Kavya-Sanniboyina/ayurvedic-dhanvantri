@@ -133,43 +133,70 @@ const Landing = () => {
                                 className="relative"
                             >
                                 <div className="absolute inset-0 bg-gradient-saffron rounded-full blur-3xl opacity-20 animate-pulse-glow" />
-                                <div className="glass-card p-2 rounded-3xl md:rotate-2 hover:rotate-0 transition-transform duration-500">
+                                <motion.div
+                                    whileHover={{
+                                        rotateX: 5,
+                                        rotateY: -5,
+                                        scale: 1.02,
+                                        transition: { duration: 0.3 }
+                                    }}
+                                    style={{ perspective: "1000px" }}
+                                    className="glass-card p-2 rounded-3xl md:rotate-2 shadow-[0_20px_50px_rgba(0,0,0,0.3)] border-white/20 transition-all duration-500"
+                                >
                                     {/* Placeholder for a Dashboard Preview or Illustration */}
                                     <div className="aspect-[4/3] rounded-2xl bg-gradient-nature overflow-hidden relative group">
                                         <div className="absolute inset-0 flex items-center justify-center">
-                                            <span className="text-6xl">🌿</span>
+                                            <motion.div
+                                                animate={{
+                                                    scale: [1, 1.1, 1],
+                                                    filter: ["drop-shadow(0 0 0px #4CAF50)", "drop-shadow(0 0 20px #4CAF50)", "drop-shadow(0 0 0px #4CAF50)"]
+                                                }}
+                                                transition={{ duration: 4, repeat: Infinity }}
+                                                className="text-6xl"
+                                            >
+                                                🌿
+                                            </motion.div>
                                         </div>
 
                                         {/* Floating Cards simulating UI */}
                                         <motion.div
-                                            animate={{ y: [-10, 10, -10] }}
+                                            animate={{
+                                                y: [-10, 10, -10],
+                                                rotateZ: [-1, 1, -1]
+                                            }}
                                             transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
-                                            className="absolute top-4 right-4 glass-card p-4 flex items-center gap-3 w-48"
+                                            className="absolute top-4 right-4 glass-card p-4 flex items-center gap-3 w-48 shadow-2xl border-white/30 backdrop-blur-xl"
                                         >
-                                            <div className="w-10 h-10 rounded-full bg-saffron/20 flex items-center justify-center">
+                                            <div className="w-10 h-10 rounded-full bg-saffron/20 flex items-center justify-center shadow-inner">
                                                 <Activity className="w-5 h-5 text-saffron" />
                                             </div>
                                             <div>
-                                                <div className="text-xs text-muted-foreground">Dosha Balance</div>
+                                                <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-bold">Dosha Balance</div>
                                                 <div className="text-sm font-bold">Vata-Pitta</div>
                                             </div>
                                         </motion.div>
 
                                         <motion.div
-                                            animate={{ y: [10, -10, 10] }}
+                                            animate={{
+                                                y: [10, -10, 10],
+                                                rotateZ: [1, -1, 1]
+                                            }}
                                             transition={{ duration: 6, repeat: Infinity, ease: "easeInOut", delay: 1 }}
-                                            className="absolute bottom-6 left-4 glass-card p-4 flex items-center gap-3 w-56"
+                                            className="absolute bottom-6 left-4 glass-card p-4 flex items-center gap-3 w-56 shadow-2xl border-white/30 backdrop-blur-xl"
                                         >
-                                            <div className="w-10 h-10 rounded-full bg-herbal/20 flex items-center justify-center">
+                                            <div className="w-10 h-10 rounded-full bg-herbal/20 flex items-center justify-center shadow-inner">
                                                 <Flower className="w-5 h-5 text-herbal" />
                                             </div>
                                             <div>
-                                                <div className="text-xs text-muted-foreground">Recommended Herb</div>
+                                                <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-bold">Recommended Herb</div>
                                                 <div className="text-sm font-bold">Ashwagandha</div>
                                             </div>
                                         </motion.div>
+
+                                        {/* Glass Overlay for 3D feel */}
+                                        <div className="absolute inset-0 pointer-events-none bg-gradient-to-tr from-white/5 to-transparent mix-blend-overlay" />
                                     </div>
-                                </div>
+                                </motion.div>
                             </motion.div>
                         </div>
                     </div>

@@ -91,7 +91,10 @@ const Dashboard = () => {
                 <p className="text-muted-foreground max-w-md mb-8">
                   Your daily rhythm (Dinacharya) is key to balance. Start by adding your first daily habit.
                 </p>
-                <button className="btn-sacred px-8 py-3 flex items-center gap-2">
+                <button
+                  onClick={() => navigate('/tracker')}
+                  className="btn-sacred px-8 py-3 flex items-center gap-2"
+                >
                   <Plus className="w-5 h-5" />
                   Create My Routine
                 </button>

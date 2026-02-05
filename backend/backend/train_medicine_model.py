@@ -247,8 +247,8 @@ def main():
     # Configuration
     data_dir = 'data/medicines'
     batch_size = 16
-    num_epochs = 5
-    learning_rate = 0.001
+    num_epochs = 15
+    learning_rate = 0.0005
     image_size = 224
     
     # Create models directory
@@ -284,19 +284,19 @@ def main():
     print(f"Training samples total: {len(image_paths)}")
     
     # Split data - handling small datasets
-    if len(image_paths) < 10:
-        # For very small datasets, don't use stratification and use smaller test size
-        X_train, X_val, y_train, y_val = train_test_split(
-            image_paths, encoded_labels, test_size=0.1 if len(image_paths) >= 2 else 0, random_state=42
-        )
-        if len(X_val) == 0 and len(X_train) > 0:
-            # If val is empty, just use train as val for demo purposes
-            X_val, y_val = X_train, y_train
+    if len(image_paths) < 20:
+        X_train, y_train = image_paths, encoded_labels
+        X_val, y_val = image_paths, encoded_labels
     else:
-        # Standard split for larger datasets
-        X_train, X_val, y_train, y_val = train_test_split(
-            image_paths, encoded_labels, test_size=0.2, random_state=42, stratify=encoded_labels
-        )
+        try:
+            X_train, X_val, y_train, y_val = train_test_split(
+                image_paths, encoded_labels, test_size=0.2, random_state=42, stratify=encoded_labels
+            )
+        except ValueError:
+            print("Warning: Stratified split failed (some classes may have < 2 samples). Using random split.")
+            X_train, X_val, y_train, y_val = train_test_split(
+                image_paths, encoded_labels, test_size=0.2, random_state=42
+            )
     
     print(f"Training samples: {len(X_train)}, Validation samples: {len(X_val)}")
     

@@ -29,6 +29,35 @@ const Signup = () => {
                 };
                 const mockToken = 'mock-jwt-token-' + Date.now();
 
+                // Call backend to register user and send welcome email
+                try {
+                    const response = await fetch('http://localhost:8000/api/v1/users/register', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({
+                            user_id: mockUser.id,
+                            email: formData.email,
+                            full_name: formData.name
+                        })
+                    });
+
+                    const data = await response.json();
+
+                    if (data.status === 'success') {
+                        console.log('✅ User registered successfully');
+                        if (data.email_sent) {
+                            console.log('📧 Welcome email sent to:', formData.email);
+                        } else {
+                            console.log('⚠️ Welcome email could not be sent (check SMTP config)');
+                        }
+                    }
+                } catch (emailError) {
+                    // Don't fail registration if email fails
+                    console.warn('Email service error:', emailError);
+                }
+
                 login(mockToken, mockUser);
                 navigate('/app');
             } else {
