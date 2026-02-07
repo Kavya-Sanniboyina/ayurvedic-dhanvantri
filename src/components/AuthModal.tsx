@@ -27,7 +27,7 @@ const AuthModal = ({ isOpen, onClose, defaultMode = 'login' }: AuthModalProps) =
 
         try {
             if (mode === 'signup') {
-                const { error } = await supabase.auth.signUp({
+                const { data: { user }, error } = await supabase.auth.signUp({
                     email: formData.email,
                     password: formData.password,
                     options: {
@@ -37,17 +37,30 @@ const AuthModal = ({ isOpen, onClose, defaultMode = 'login' }: AuthModalProps) =
                     },
                 });
                 if (error) throw error;
-                // Check if email confirmation is required - user might not be logged in immediately
-                // Typically Supabase returns a session if email confirmation is disabled found in settings
-                // If enabled, we might need to tell user to check email.
-                // For this app, let's assume we can proceed or show a message.
-                // However, usually we just want to execute post-signup logic.
+
+                if (user) {
+                    try {
+                        const { registerUser } = await import('@/services/trackingService');
+                        await registerUser(user.id, formData.email, formData.name);
+                    } catch (e) { console.error(e); }
+                }
             } else {
-                const { error } = await supabase.auth.signInWithPassword({
+                const { data: { user }, error } = await supabase.auth.signInWithPassword({
                     email: formData.email,
                     password: formData.password,
                 });
                 if (error) throw error;
+
+                if (user) {
+                    try {
+                        const baseUrl = (import.meta as any).env?.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
+                        fetch(`${baseUrl}/api/v1/notifications/login`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ email: user.email, name: user.user_metadata?.name || 'User' })
+                        }).catch(() => { });
+                    } catch (e) { }
+                }
             }
 
             onClose();

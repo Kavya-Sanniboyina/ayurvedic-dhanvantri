@@ -66,10 +66,8 @@ app = FastAPI(title="Aura Vitality Guide Backend", version="1.0.0")
 # CORS Configuration - Allow frontend to connect
 app.add_middleware(
     CORSMiddleware,
-    # Dev-friendly: allow any localhost/lan origin (Vite can run on IPv6 [::1])
-    # If you deploy to production, lock this down to your domain.
-    allow_origin_regex=r"^https?://(\[::1\]|localhost|127\.0\.0\.1)(:\d+)?$",
-    allow_credentials=False,
+    allow_origins=["*"], # Allow all origins for production/deployment
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -653,8 +651,26 @@ class LoginNotificationRequest(BaseModel):
 @app.post("/api/v1/notifications/login")
 async def notify_login(request: LoginNotificationRequest, background_tasks: BackgroundTasks):
     """
-    Trigger login notification email
+    Trigger login notification email. Also registers user if they don't exist in local DB.
     """
+    # Auto-register if user doesn't exist in our JSON-based tracking DB
+    # We use email as a lookup if user_id is unknown, but here we only have email
+    users = db.get_all_users()
+    user_exists = any(u.email == request.email for u in users)
+    
+    if not user_exists:
+        try:
+            # Create a simple profile
+            new_user = UserProfile(
+                user_id=request.email.replace("@", "_").replace(".", "_"), # Temporary ID
+                email=request.email,
+                full_name=request.name
+            )
+            db.add_user(new_user)
+            print(f"DEBUG: Auto-registered user {request.email} during login ping")
+        except Exception as e:
+            print(f"Warning: Failed to auto-register user: {e}")
+
     background_tasks.add_task(
         email_service.send_login_notification,
         to_email=request.email,
@@ -1108,6 +1124,54 @@ async def send_custom_update_email(request: CustomUpdateRequest):
                 "email_sent": email_sent,
                 "message": "Custom update sent" if email_sent else "Email not sent (check SMTP config)"
             }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+@app.post("/api/v1/notifications/trigger-daily-updates")
+async def trigger_daily_updates(admin_key: str = Query(...)):
+    """
+    Trigger daily wellness updates for all users.
+    Requires an admin key for security.
+    """
+    if admin_key != "dhanvantari_admin_secret":
+        raise HTTPException(status_code=403, detail="Invalid admin key")
+    
+    try:
+        users = db.get_all_users()
+        sent_count = 0
+        failed_count = 0
+        
+        for user in users:
+            try:
+                # Get daily summary data
+                summary = db.get_dashboard_summary(user.user_id)
+                
+                # Send wellness report
+                email_sent = email_service.send_wellness_report(
+                    to_email=user.email,
+                    streak_data={"exercise": 5, "meditation": 3, "diet": 7}, # Placeholder for now
+                    daily_log={
+                        "date": date_type.today().strftime("%Y-%m-%d"),
+                        "water": summary["water"]["average_glasses"],
+                        "sleep": summary["sleep"]["average_hours"],
+                        "exercise": summary["exercise"]["sessions_this_week"] > 0,
+                        "meditation": True,
+                        "dietFollowed": summary["diet"]["entries_this_week"] > 0
+                    }
+                )
+                if email_sent:
+                    sent_count += 1
+                else:
+                    failed_count += 1
+            except Exception as e:
+                print(f"Failed to process updates for {user.email}: {e}")
+                failed_count += 1
+        
+        return {
+            "status": "success",
+            "total": len(users),
+            "sent": sent_count,
+            "failed": failed_count
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

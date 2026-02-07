@@ -106,15 +106,14 @@ class MedicineScannerModel:
         return False
     
     def _load_medicine_database(self) -> Dict:
-        """Load medicine database for matching"""
-        # This would typically load from a database or JSON file
-        # For now, return a sample database
-        return {
+        """Load medicine database by scanning folders and merging with hardcoded knowledge"""
+        # 1. Start with hardcoded knowledge base
+        db = {
             "paracetamol": {
                 "name": "Paracetamol",
                 "category": "Pain & Fever",
                 "uses": "Fever, headache, body pain",
-                "common_names": ["paracetamol", "acetaminophen", "tylenol", "crocin", "dolo", "p-650", "calpol", "panadol", "fevadol", "metacin", "p-500", "p-650"]
+                "common_names": ["paracetamol", "acetaminophen", "tylenol", "crocin", "dolo", "p-650", "calpol", "panadol", "fevadol", "metacin", "p-500", "p-650", "paracetemol"]
             },
             "ibuprofen": {
                 "name": "Ibuprofen",
@@ -381,6 +380,36 @@ class MedicineScannerModel:
                 "common_names": ["acegaba_100_capsule", "acegaba_300_capsule", "gabapentin"]
             }
         }
+        
+        # 2. Dynamically scan data/medicines/ folders and add to DB
+        try:
+            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            med_data_path = os.path.join(base_dir, 'data', 'medicines')
+            
+            if os.path.exists(med_data_path):
+                folders = [f for f in os.listdir(med_data_path) if os.path.isdir(os.path.join(med_data_path, f))]
+                for folder in folders:
+                    clean_name = folder.strip().replace('_', ' ')
+                    key = folder.lower()
+                    
+                    # If not already in DB, add it
+                    if key not in db:
+                        db[key] = {
+                            "name": clean_name,
+                            "category": "Recognized from Dataset",
+                            "uses": "Use as directed by healthcare provider.",
+                            "common_names": [clean_name.lower(), folder.lower()]
+                        }
+                    else:
+                        # Ensure the folder name itself is in common_names for better matching
+                        if folder.lower() not in db[key]["common_names"]:
+                            db[key]["common_names"].append(folder.lower())
+                
+                print(f"DEBUG: Dynamic DB scan added/updated {len(folders)} classes from disk.")
+        except Exception as e:
+            print(f"Warning: Could not scan dynamic medicine database: {e}")
+            
+        return db
     
     def _load_model(self):
         """Load trained medicine recognition model"""
@@ -442,11 +471,37 @@ class MedicineScannerModel:
         Identify medicine from image using both ML and OCR, then arbitrate.
         """
         try:
-            medicine_name = "Unidentified Medicine"
-            confidence = 0.0
-            method = "none"
-            ocr_error = None
+            # PHASE 0: Image Quality Pre-Check (Strictly prevent noise/dark predictions)
+            img_np = np.array(image.convert('L')) 
+            avg_brightness = np.mean(img_np)
+            pixel_variance = np.var(img_np) 
+            max_brightness = np.max(img_np)
             
+            print(f"DEBUG Capture: Brightness: {avg_brightness:.1f}, Max: {max_brightness}, Variance: {pixel_variance:.1f}")
+
+            # REJECTION CRITERIA (Strictly refined for mobile camera usage):
+            # 1. Too Dark: avg < 45 OR max pixel < 100 (means the image is heavily underexposed)
+            # 2. Too Flat/Noisy: Variance < 600 means no distinct edges/text found
+            if avg_brightness < 45 or max_brightness < 100 or pixel_variance < 600:
+                 medicine_name = "Not a Medicine"
+                 ocr_error = "The image is too dark or blurry. Please use better lighting and ensure the medicine name is clearly visible."
+                 if avg_brightness < 45 or max_brightness < 100:
+                     ocr_error = "The image is too dark. 💡 Please turn on a light or use your flash."
+                 elif pixel_variance < 600:
+                     ocr_error = "The image lacks detail or is out of focus. 🔍 Please hold the camera steady."
+
+                 print(f"REJECTED quality: B={avg_brightness:.1f}, M={max_brightness}, V={pixel_variance:.1f}")
+                 return {
+                    "medicine_name": "Unknown",
+                    "confidence": 0.0,
+                    "dosage": "N/A",
+                    "category": "N/A",
+                    "uses": "N/A",
+                    "extracted_text": "",
+                    "method": "image_quality_check",
+                    "error": ocr_error
+                }
+
             # Phase 1: OCR Extraction & Matching (Very reliable if text is clear)
             extracted_text = ""
             extracted_dose = "Standard"
@@ -487,42 +542,45 @@ class MedicineScannerModel:
             if ML_AVAILABLE and self.model_loaded and self.model is not None:
                 ml_result = await self._ml_predict(image)
             
-            # Phase 3: Arbitration Logic
-            # Tier 1: OCR is the Gold Standard (High precision)
-            if ocr_match.get('confidence', 0) > 0.70:
+            # Phase 3: Arbitration Logic (MORE STRICT to avoid wrong predictions)
+            # Tier 1: OCR is the Gold Standard (High precision brand match)
+            if ocr_match.get('confidence', 0) > 0.75:
                 medicine_name = ocr_match['name']
                 confidence = ocr_match['confidence']
-                method = "ocr"
-            # Tier 2: OCR and ML Agree (Extremely high confidence)
-            elif ml_result and ml_result['confidence'] > 0.35 and ocr_match['name'].lower() == ml_result['name'].lower():
+                method = "ocr_high_conf"
+            # Tier 2: OCR and ML Agree (Strongest Validation)
+            elif ml_result and ml_result['confidence'] > 0.40 and ocr_match['name'].lower() == ml_result['name'].lower():
                 medicine_name = ml_result['name']
-                confidence = min(0.99, max(ml_result['confidence'], ocr_match.get('confidence', 0)) + 0.20)
-                method = "ml+ocr_agreement"
-            # Tier 3: ML Prediction only (Deep learning visual)
-            elif ml_result and ml_result['confidence'] > 0.55:
+                confidence = min(0.99, max(ml_result['confidence'], ocr_match.get('confidence', 0)) + 0.15)
+                method = "verified_match"
+            # Tier 3: ML Prediction only (Deep learning visual) - Strict Threshold
+            elif ml_result and ml_result['confidence'] > 0.70:
                 medicine_name = ml_result['name']
-                # Slightly penalize if NO text found at all
-                if not extracted_text:
-                    confidence = ml_result['confidence'] * 0.85
-                    method = "ml_visual_only"
+                # If OCR found SOMETHING else, but ML is strong, we check if OCR text is actually just noise
+                if ocr_match.get('confidence', 0) > 0.4:
+                     # Conflict! OCR says X, ML says Y. 
+                     # If they conflict, we drop confidence significantly to warn the user
+                     medicine_name = "Unidentified Medicine"
+                     confidence = 0.3
+                     method = "conflict_check"
                 else:
                     confidence = ml_result['confidence']
-                    method = "ml_fallback"
-            # Tier 4: Mixed Confidence
-            elif ocr_match.get('confidence', 0) > 0.25:
+                    method = "ml_visual"
+            # Tier 4: Medium OCR match
+            elif ocr_match.get('confidence', 0) > 0.50:
+                medicine_name = ocr_match['name']
+                confidence = ocr_match['confidence']
+                method = "ocr_match"
+            # Tier 5: Fallback for known medicines (Very Strict if no text found)
+            elif ml_result and ml_result['confidence'] > 0.80 and not extracted_text:
+                medicine_name = ml_result['name']
+                confidence = ml_result['confidence']
+                method = "ml_visual_only_strict"
+            # Tier 6: Minimal Match - If no other option, but very careful
+            elif ocr_match.get('name') != 'Unknown Medicine' and ocr_match.get('confidence', 0) > 0.3:
                 medicine_name = ocr_match['name']
                 confidence = ocr_match['confidence']
                 method = "ocr_partial"
-            # Tier 5: Absolute Fallback (ML even if weak)
-            elif ml_result and ml_result['confidence'] > 0.40:
-                medicine_name = ml_result['name']
-                confidence = ml_result['confidence']
-                method = "ml_low_conf"
-            # Tier 6: Minimal Match Fallback
-            elif ocr_match.get('name') != 'Unknown Medicine' and ocr_match.get('confidence', 0) > 0.1:
-                medicine_name = ocr_match['name']
-                confidence = ocr_match['confidence']
-                method = "ocr_minimal"
             # Tier 7: If we have ANY text but no match, keep it as Unidentified but with the text
             elif extracted_text:
                 medicine_name = "Unidentified Medicine"
@@ -546,51 +604,51 @@ class MedicineScannerModel:
 
             # CROSS-CATEGORY VALIDATION: Check if it's likely NOT a medicine
             text_len = len(extracted_text.strip())
-            # Expanded keyword list
-            med_keywords = ['mg', 'tab', 'cap', 'lozenge', 'dose', 'ml', 'tablet', 'use', 'keep', 'manufacture', 'composition', 'exp', 'date', 'batch', 'pharm', 'ltd', 'pvt', 'store', 'suspension', 'drops', 'syrup', 'injection', 'iv', 'intravenous', 'im', 'intramuscular', 'ip', 'usp', 'bp', 'w/v', 'w/w', 'capsule', 'cream', 'gel', 'ointment', 'spray', 'inhaler']
+            # Expanded keyword list - things that PROVE it's a medicine strip
+            med_keywords = [
+                'mg', 'tab', 'cap', 'lozenge', 'dose', 'ml', 'tablet', 'use', 'keep', 'manufacture', 
+                'composition', 'exp', 'date', 'batch', 'pharm', 'ltd', 'pvt', 'store', 'suspension', 
+                'drops', 'syrup', 'injection', 'iv', 'intravenous', 'im', 'intramuscular', 'ip', 
+                'usp', 'bp', 'w/v', 'w/w', 'capsule', 'cream', 'gel', 'ointment', 'spray', 'inhaler',
+                'schedule', 'prescription', 'caution', 'warning', 'dosage', 'contains', 'active'
+            ]
             has_med_keywords = any(kw in extracted_text.lower() for kw in med_keywords)
+            
+            # Check if we ALREADY found a solid match in the database
+            # If the name is in the DB and confidence is > 0.4, we don't call it "Not a medicine"
+            is_valid_match = medicine_name not in ["Unknown", "Unknown Medicine", "Unidentified Medicine", "Nothing Detected"] and confidence > 0.35
             
             is_suspicious = False
             
             # 1. Blank/Empty Check
-            if text_len < 3 and (not ml_result or ml_result['confidence'] < 0.4):
+            if text_len < 3 and not is_valid_match and (not ml_result or ml_result['confidence'] < 0.4):
                  medicine_name = "Not a Medicine"
                  ocr_error = "Please scan a valid medicine package. Image is too unclear or blank."
                  is_suspicious = True
                  method = "image_quality_check"
                  confidence = 0.0
             
-            # 2. Random Object Check (Text exists but no medical keywords and low ML confidence)
-            elif text_len > 5 and not has_med_keywords and (not ml_result or ml_result['confidence'] < 0.45):
-                 # If we have text but it's nothing like "tablet", "mg", etc., and ML is unsure
+            # 2. Random Object Check (Strictly for when we have text but NO match and NO keywords)
+            elif text_len > 8 and not has_med_keywords and not is_valid_match and (not ml_result or ml_result['confidence'] < 0.5):
+                 # If we have text but it's nothing like a medicine AND we didn't find a brand name in DB
                  medicine_name = "Not a Medicine"
                  ocr_error = "Please scan the correct image. This does not appear to be a medicine package."
                  is_suspicious = True
                  method = "category_validation"
                  confidence = 0.0
             
-            # Check for "Nothing Detected" or "Empty Image" (Legacy check)
-            elif text_len == 0 and (not ml_result or ml_result['confidence'] < 0.3):
+            # Check for "Nothing Detected" or "Empty Image"
+            elif text_len == 0 and not is_valid_match and (not ml_result or ml_result['confidence'] < 0.3):
                 medicine_name = "No Image Detected"
-                ocr_error = "Could not detect any medicine or text. Please place the medicine box/strip correctly in the center and ensure good lighting."
+                ocr_error = "Could not detect any medicine or text. Ensure good lighting and center the label."
                 method = "image_quality_check"
                 confidence = 0.0
                 is_suspicious = True
 
-            # If we didn't find any match and text is very sparse, it's suspicious
-            elif medicine_name in ["Unknown", "Unknown Medicine", "Unidentified Medicine"] and text_len < 8:
-                is_suspicious = True
-                
-            # If we found a match but text is extremely sparse and no keywords, be careful
-            elif confidence < 0.35 and not has_med_keywords and text_len < 5:
-                is_suspicious = True
-
-            if is_suspicious and method not in ["ml_visual_only", "image_quality_check", "category_validation"]:
-                medicine_name = "Incorrect Image Category"
-                ocr_error = "Caution: This image does not appear to be a medicine package. Please scan a clear medicine label, box, or strip."
-                method = "category_validation"
-                confidence = max(0.1, confidence * 0.5) 
-
+            # If we found a match, we clear the suspicion entirely
+            if is_valid_match:
+                is_suspicious = False
+                ocr_error = None # Clear any previous OCR error if we have a match
             # Force clear details if it's not a valid medicine
             final_category = medicine_details.get('category', 'Unknown')
             final_uses = medicine_details.get('uses', 'Unknown')
@@ -691,18 +749,26 @@ class MedicineScannerModel:
                 cv2.THRESH_BINARY, 11, 2
             )
             
-            # Single optimized OCR pass first
-            # We use the thresholded image as it's usually best for text
-            pil_img = Image.fromarray(thresh_gauss)
+            # Try multiple OCR configurations for best results
+            ocr_configs = [
+                '--oem 3 --psm 6',  # Assume single block of text
+                '--oem 3 --psm 3',  # Fully automatic (default)
+                '--oem 3 --psm 11'  # Sparse text, find as much as possible
+            ]
             
-            # Fast pass
-            try:
-                full_text = pytesseract.image_to_string(pil_img, lang='eng', config='--oem 3 --psm 6')
-            except Exception:
-                 full_text = ""
+            best_text = ""
+            for config in ocr_configs:
+                try:
+                    text_pass = pytesseract.image_to_string(pil_img, lang='eng', config=config)
+                    if len(text_pass.strip()) > len(best_text.strip()):
+                        best_text = text_pass
+                except Exception:
+                    continue
+            
+            full_text = best_text
                  
-            # If fast pass failed to get substantial text, try robust pass
-            if len(full_text.strip()) < 10:
+            # If all passes failed to get substantial text, try raw gray image
+            if len(full_text.strip()) < 5:
                  try:
                      # Try the raw gray image with different PSM
                      pil_gray = Image.fromarray(gray)
@@ -860,8 +926,11 @@ class MedicineScannerModel:
         """Use trained ML model to predict medicine"""
         try:
             # Preprocess image
+            image_size = 224
+            # Use same normalization as training for consistency
             transform = transforms.Compose([
-                transforms.Resize((224, 224)),
+                transforms.Resize((image_size, image_size)),
+                transforms.CenterCrop(image_size), # Use CenterCrop for inference
                 transforms.ToTensor(),
                 transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
             ])

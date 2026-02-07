@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import {
     Activity, Apple, Droplet, Moon, Heart, TrendingUp,
-    Plus, Calendar, Clock, Flame
+    Plus, Calendar, Clock, Flame, Mail
 } from 'lucide-react';
 import {
     createDietEntry,
@@ -19,7 +19,7 @@ const HealthTracker = () => {
     const { user } = useAuth();
     const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState<'diet' | 'exercise' | 'water' | 'sleep' | 'metrics'>('diet');
+    const [activeTab, setActiveTab] = useState<'diet' | 'exercise' | 'water' | 'sleep' | 'metrics' | 'notifications'>('diet');
 
     // Form states
     const [mealForm, setMealForm] = useState({
@@ -38,6 +38,13 @@ const HealthTracker = () => {
     const [waterGlasses, setWaterGlasses] = useState(0);
     const [sleepHours, setSleepHours] = useState('');
     const [sleepQuality, setSleepQuality] = useState<'poor' | 'fair' | 'good' | 'excellent'>('good');
+    const [metricsForm, setMetricsForm] = useState({
+        weight: '',
+        heart_rate: '',
+        blood_pressure_systolic: '',
+        blood_pressure_diastolic: '',
+        blood_sugar: ''
+    });
 
     useEffect(() => {
         loadDashboard();
@@ -139,6 +146,35 @@ const HealthTracker = () => {
         }
     };
 
+    const handleLogMetrics = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!user?.id) return;
+
+        try {
+            await logHealthMetrics(user.id, {
+                date: new Date().toISOString().split('T')[0],
+                weight: parseFloat(metricsForm.weight) || undefined,
+                heart_rate: parseInt(metricsForm.heart_rate) || undefined,
+                blood_pressure_systolic: parseInt(metricsForm.blood_pressure_systolic) || undefined,
+                blood_pressure_diastolic: parseInt(metricsForm.blood_pressure_diastolic) || undefined,
+                blood_sugar: parseInt(metricsForm.blood_sugar) || undefined
+            });
+
+            setMetricsForm({
+                weight: '',
+                heart_rate: '',
+                blood_pressure_systolic: '',
+                blood_pressure_diastolic: '',
+                blood_sugar: ''
+            });
+            loadDashboard();
+            alert('Health metrics logged successfully! ❤️');
+        } catch (error) {
+            console.error('Error logging health metrics:', error);
+            alert('Failed to log health metrics');
+        }
+    };
+
     if (loading) {
         return (
             <div className="min-h-screen flex items-center justify-center">
@@ -164,7 +200,7 @@ const HealthTracker = () => {
                 </motion.div>
 
                 {/* Dashboard Summary Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
                     <StatCard
                         icon={<Apple className="w-6 h-6" />}
                         title="Diet"
@@ -193,6 +229,13 @@ const HealthTracker = () => {
                         subtitle="avg hours"
                         color="bg-purple-500/10 text-purple-500"
                     />
+                    <StatCard
+                        icon={<Heart className="w-6 h-6" />}
+                        title="Vitals"
+                        value={dashboard?.health_metrics.latest ? `${dashboard.health_metrics.latest.weight || '--'}kg` : '--'}
+                        subtitle="latest weight"
+                        color="bg-red-500/10 text-red-500"
+                    />
                 </div>
 
                 {/* Tabs */}
@@ -202,14 +245,15 @@ const HealthTracker = () => {
                         { id: 'exercise', label: 'Exercise', icon: Activity },
                         { id: 'water', label: 'Water', icon: Droplet },
                         { id: 'sleep', label: 'Sleep', icon: Moon },
-                        { id: 'metrics', label: 'Metrics', icon: Heart }
+                        { id: 'metrics', label: 'Metrics', icon: Heart },
+                        { id: 'notifications', label: 'Reminders', icon: Mail }
                     ].map((tab) => (
                         <button
                             key={tab.id}
                             onClick={() => setActiveTab(tab.id as any)}
                             className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-all ${activeTab === tab.id
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'bg-card hover:bg-card/80 text-muted-foreground'
+                                ? 'bg-primary text-primary-foreground'
+                                : 'bg-card hover:bg-card/80 text-muted-foreground'
                                 }`}
                         >
                             <tab.icon className="w-4 h-4" />
@@ -410,15 +454,155 @@ const HealthTracker = () => {
                     )}
 
                     {activeTab === 'metrics' && (
-                        <div className="text-center py-12">
-                            <Heart className="w-16 h-16 text-primary mx-auto mb-4" />
-                            <h2 className="text-2xl font-bold mb-2">Health Metrics</h2>
-                            <p className="text-muted-foreground mb-6">
-                                Track your vital statistics like weight, blood pressure, heart rate, and blood sugar
-                            </p>
-                            <button className="btn-sacred">
-                                Coming Soon
+                        <form onSubmit={handleLogMetrics} className="space-y-4">
+                            <h2 className="text-2xl font-bold mb-4">Log Health Metrics ❤️</h2>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">Weight (kg)</label>
+                                    <input
+                                        type="number"
+                                        step="0.1"
+                                        value={metricsForm.weight}
+                                        onChange={(e) => setMetricsForm({ ...metricsForm, weight: e.target.value })}
+                                        placeholder="70.5"
+                                        className="w-full bg-secondary/20 border border-white/10 rounded-xl p-3"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">Heart Rate (bpm)</label>
+                                    <input
+                                        type="number"
+                                        value={metricsForm.heart_rate}
+                                        onChange={(e) => setMetricsForm({ ...metricsForm, heart_rate: e.target.value })}
+                                        placeholder="72"
+                                        className="w-full bg-secondary/20 border border-white/10 rounded-xl p-3"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">Blood Pressure (Systolic)</label>
+                                    <input
+                                        type="number"
+                                        value={metricsForm.blood_pressure_systolic}
+                                        onChange={(e) => setMetricsForm({ ...metricsForm, blood_pressure_systolic: e.target.value })}
+                                        placeholder="120"
+                                        className="w-full bg-secondary/20 border border-white/10 rounded-xl p-3"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium mb-2">Blood Pressure (Diastolic)</label>
+                                    <input
+                                        type="number"
+                                        value={metricsForm.blood_pressure_diastolic}
+                                        onChange={(e) => setMetricsForm({ ...metricsForm, blood_pressure_diastolic: e.target.value })}
+                                        placeholder="80"
+                                        className="w-full bg-secondary/20 border border-white/10 rounded-xl p-3"
+                                    />
+                                </div>
+                                <div className="md:col-span-2">
+                                    <label className="block text-sm font-medium mb-2">Blood Sugar (mg/dL)</label>
+                                    <input
+                                        type="number"
+                                        value={metricsForm.blood_sugar}
+                                        onChange={(e) => setMetricsForm({ ...metricsForm, blood_sugar: e.target.value })}
+                                        placeholder="95"
+                                        className="w-full bg-secondary/20 border border-white/10 rounded-xl p-3"
+                                    />
+                                </div>
+                            </div>
+
+                            <button type="submit" className="w-full btn-sacred flex items-center justify-center gap-2">
+                                <Plus className="w-5 h-5" />
+                                Log Metrics
                             </button>
+                        </form>
+                    )}
+
+                    {activeTab === 'notifications' && (
+                        <div className="space-y-8">
+                            <div className="flex items-center gap-3 mb-4">
+                                <div className="p-3 rounded-xl bg-primary/20 text-primary">
+                                    <Mail className="w-6 h-6" />
+                                </div>
+                                <h2 className="text-2xl font-bold">Health Reminders Center 📧</h2>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div className="p-6 rounded-2xl glass-card border-white/5 bg-white/5">
+                                    <h3 className="text-xl font-semibold mb-3 flex items-center gap-2">
+                                        <TrendingUp className="w-5 h-5 text-green-500" />
+                                        Personal Reminder
+                                    </h3>
+                                    <p className="text-sm text-muted-foreground mb-6">
+                                        Send an instant notification to your enrolled email to help you stay on track with your Ayurvedic daily routine.
+                                    </p>
+                                    <button
+                                        onClick={async () => {
+                                            if (!user?.id) return;
+                                            try {
+                                                const baseUrl = (import.meta as any).env?.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
+                                                const res = await fetch(`${baseUrl}/api/v1/users/${user.id}/send-health-reminder`, {
+                                                    method: 'POST',
+                                                    headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({
+                                                        user_id: user.id,
+                                                        reminder_type: 'general',
+                                                        message: 'Time for your daily health check-in! Don\'t forget to log your water and sleep in Dhanvantari AI. 🌿'
+                                                    })
+                                                });
+                                                if (res.ok) alert('✅ Reminder email sent successfully! Check your inbox.');
+                                                else alert('❌ Could not send email. Verify your SMTP settings in backend.');
+                                            } catch (e) { alert('Backend connection failed.'); }
+                                        }}
+                                        className="btn-sacred w-full"
+                                    >
+                                        Send Me A Reminder
+                                    </button>
+                                </div>
+
+                                <div className="p-6 rounded-2xl glass-card border-white/5 bg-white/5">
+                                    <h3 className="text-xl font-semibold mb-3 flex items-center gap-2">
+                                        <Activity className="w-5 h-5 text-blue-500" />
+                                        Wellness Dashboard
+                                    </h3>
+                                    <p className="text-sm text-muted-foreground mb-6">
+                                        Trigger a comprehensive health report for all users. This summarizes weekly progress and streaks (Admin Action).
+                                    </p>
+                                    <button
+                                        onClick={async () => {
+                                            const secret = prompt("Enter Dhanvantari Admin Secret:");
+                                            if (secret !== "dhanvantari_admin_secret") {
+                                                alert("Invalid security key.");
+                                                return;
+                                            }
+                                            try {
+                                                const baseUrl = (import.meta as any).env?.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
+                                                const res = await fetch(`${baseUrl}/api/v1/notifications/trigger-daily-updates?admin_key=${secret}`, {
+                                                    method: 'POST'
+                                                });
+                                                const data = await res.json();
+                                                alert(`✅ Processed ${data.total} users.\nSent: ${data.sent}\nFailed: ${data.failed}`);
+                                            } catch (e) { alert('Backend processing error.'); }
+                                        }}
+                                        className="btn-sacred w-full opacity-80 hover:opacity-100"
+                                    >
+                                        Trigger Global Reports
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="p-6 rounded-2xl bg-primary/5 border border-primary/10">
+                                <h4 className="font-semibold mb-4 flex items-center gap-2">
+                                    <Heart className="w-4 h-4 text-primary" />
+                                    Smart Alerts System
+                                </h4>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-muted-foreground">
+                                    <div className="flex items-center gap-2">✨ Welcome Onboarding</div>
+                                    <div className="flex items-center gap-2">✨ Login Security Alerts</div>
+                                    <div className="flex items-center gap-2">✨ Meal Log Encouragement</div>
+                                    <div className="flex items-center gap-2">✨ Weekly Summaries</div>
+                                </div>
+                            </div>
                         </div>
                     )}
                 </motion.div>

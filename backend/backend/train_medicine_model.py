@@ -5,8 +5,17 @@ Trains a CNN model to identify medicines from package images
 
 import os
 import sys
+import io
 import numpy as np
 from PIL import Image
+
+# Fix encoding issues on Windows
+if sys.stdout.encoding != 'utf-8':
+    try:
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
+    except Exception:
+        pass
 
 # Try to import PyTorch with error handling
 try:
@@ -235,7 +244,7 @@ def train_model(model, train_loader, val_loader, num_epochs=20, learning_rate=0.
                 'optimizer_state_dict': optimizer.state_dict(),
                 'val_acc': val_acc,
             }, 'models/medicine_model_best.pth')
-            print(f'✓ Saved best model with validation accuracy: {val_acc:.2f}%')
+            print(f'SUCCESS: Saved best model with validation accuracy: {val_acc:.2f}%')
         
         scheduler.step()
         print(f'Epoch {epoch+1}: Train Loss: {train_loss:.4f}, Train Acc: {train_acc:.2f}%, Val Acc: {val_acc:.2f}%')
@@ -247,8 +256,8 @@ def main():
     # Configuration
     data_dir = 'data/medicines'
     batch_size = 16
-    num_epochs = 15
-    learning_rate = 0.0005
+    num_epochs = 50
+    learning_rate = 0.001
     image_size = 224
     
     # Create models directory
@@ -277,9 +286,9 @@ def main():
     
     # Save label encoder
     label_mapping = {i: label for i, label in enumerate(label_encoder.classes_)}
-    with open('models/medicine_labels.json', 'w') as f:
+    with open('models/medicine_model_labels.json', 'w') as f:
         json.dump(label_mapping, f, indent=2)
-    print("Saved label mapping to models/medicine_labels.json")
+    print("Saved label mapping to models/medicine_model_labels.json")
     
     print(f"Training samples total: {len(image_paths)}")
     
@@ -300,12 +309,14 @@ def main():
     
     print(f"Training samples: {len(X_train)}, Validation samples: {len(X_val)}")
     
-    # Data transforms
+    # Data transforms - ENHANCED for better accuracy and robustness
     train_transform = transforms.Compose([
-        transforms.Resize((image_size, image_size)),
+        transforms.Resize((image_size + 32, image_size + 32)),
+        transforms.RandomResizedCrop(image_size, scale=(0.8, 1.0)),
         transforms.RandomHorizontalFlip(),
-        transforms.RandomRotation(10),
-        transforms.ColorJitter(brightness=0.2, contrast=0.2),
+        transforms.RandomRotation(15), 
+        transforms.RandomAffine(degrees=0, translate=(0.1, 0.1), shear=10),
+        transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.2),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
     ])

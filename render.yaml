@@ -1,0 +1,45 @@
+services:
+  # Backend Web Service (ML + OCR)
+  - type: web
+    name: dhanvantari-backend
+    env: docker
+    region: ohio
+    plan: starter # ML models + PyTorch often need > 512MB RAM provided in Free tier
+    rootDir: backend/backend
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: 8000
+      - key: TESSERACT_CMD
+        value: /usr/bin/tesseract
+      - fromGroup: dhanvantari-secrets
+
+  # Frontend Static Site
+  - type: web
+    name: dhanvantari-frontend
+    env: static
+    region: ohio
+    plan: free
+    buildCommand: npm install && npm run build
+    publishDir: dist
+    envVars:
+      - key: VITE_BACKEND_URL
+        fromService:
+          type: web
+          name: dhanvantari-backend
+          property: host
+      - fromGroup: dhanvantari-secrets
+
+envVarGroups:
+  - name: dhanvantari-secrets
+    envVars:
+      # These should be filled in the Render Dashboard after connecting the repo
+      - key: VITE_SUPABASE_URL
+      - key: VITE_SUPABASE_PUBLISHABLE_KEY
+      - key: VITE_SUPABASE_PROJECT_ID
+      - key: SMTP_USER
+      - key: SMTP_PASSWORD
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: 587
