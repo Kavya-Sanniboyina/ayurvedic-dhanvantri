@@ -11,5 +11,18 @@
     "dietary_preferences": [],
     "created_at": null,
     "updated_at": null
+  },
+  "saikavya6697_gmail_com": {
+    "user_id": "saikavya6697_gmail_com",
+    "email": "saikavya6697@gmail.com",
+    "full_name": "kavya",
+    "age": null,
+    "gender": null,
+    "height": null,
+    "weight": null,
+    "health_goals": [],
+    "dietary_preferences": [],
+    "created_at": null,
+    "updated_at": null
   }
 }
